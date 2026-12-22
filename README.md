@@ -1,8 +1,21 @@
-# Go SNI Spoofing (DPI Bypass Engine)
+# Go SNI Spoofing (Experimental Proxy)
 
-> High-performance, cross-platform Deep Packet Inspection (DPI) bypass proxy and SNI spoofing engine written in 100% pure Go (Zero CGO, zero external dependencies).
+> Experimental Go proxy exploring SNI and traffic-handling strategies.
 >
-> Re-engineered from legacy Python implementations to eliminate critical bugs, stream instability, platform lock-in, and driver dependency crashes.
+> Evasion effectiveness, reliability, and performance have not been independently
+> established across networks. Described strategies are implementation goals,
+> not guarantees of access or bypass.
+
+## Status and evidence
+
+- **Scope:** a focused proxy/evasion experiment; it is not a packet analyzer or
+  a general multi-engine VPN client.
+- **Status:** experimental. The repository has no published release or
+  automated test workflow.
+- **Measurements:** no reproducible, dated benchmark or cross-network
+  effectiveness report is published. Treat performance and evasion claims as
+  unverified until supported by such evidence.
+- **Planned:** no public roadmap or delivery date is currently published.
 
 ---
 
@@ -24,7 +37,9 @@ Deep Packet Inspection (DPI) middleboxes deployed by restrictive ISPs inspect th
 
 Original Python SNI-spoofing tools pioneered a technique to inject a fake TLS `ClientHello` with a whitelisted/decoy SNI using manipulated TCP sequence numbers or raw packets. While innovative, previous Python implementations suffered from severe architectural limitations, network instability on fiber networks, high CPU usage, and Windows-only driver lock-in.
 
-This Go rewrite (**`go-sni-spoof`**) completely modernizes the concept into an unprivileged, rock-solid, multi-protocol proxy engine that runs natively on **macOS (Darwin Apple Silicon & Intel)**, **Linux**, and **Windows**.
+This Go rewrite (**`go-sni-spoof`**) aims to provide a user-space,
+multi-protocol proxy on **macOS**, **Linux**, and **Windows**. Platform support
+and runtime behavior should be verified on each target system.
 
 ---
 
@@ -32,7 +47,7 @@ This Go rewrite (**`go-sni-spoof`**) completely modernizes the concept into an u
 
 | # | Bug / Issue in Legacy Python Tool | Severity | Root Cause in Python | Resolution in this Go Engine |
 |---|------------------------------------------|----------|----------------------|------------------------------|
-| **1** | **Stream breakdown on fast / fiber connections** (*Issue #37*) | **Critical** | Unsynchronized raw socket writes and arbitrary sleeps caused TCP sequence mismatch, duplicate ACKs, ACK storms, and sudden `RST` resets from upstream servers on low-latency fiber links. | **Strict TCP sequence alignment and RFC-compliant TLS Multi-Record segmentation**. Eliminates race conditions and prevents server-side drops entirely. |
+| **1** | **Stream breakdown on fast / fiber connections** (*Issue #37*) | **Critical** | Unsynchronized raw socket writes and arbitrary sleeps caused TCP sequence mismatch, duplicate ACKs, ACK storms, and sudden `RST` resets from upstream servers on low-latency fiber links. | **Strict TCP sequence alignment and TLS multi-record segmentation** are intended to address this failure mode; behavior requires network-specific validation. |
 | **2** | **Corrupted / truncated TLS 1.3 ClientHello parsing** | **High** | Fixed-size buffer reads (`sock.recv(4096)`) broke when modern TLS 1.3 ClientHellos (with large cipher lists, ALPN, Kyber/post-quantum key shares) arrived fragmented across multiple TCP packets. | **Streaming TLS Record Assembler**: Reads and validates TLS record layer length and handshake length before parsing, handling multi-packet fragmentation seamlessly. |
 | **3** | **Platform lock-in & Windows driver crashes** (*Issues #2, #3, #38*) | **Critical** | Bound to Windows `WinDivert` kernel drivers (`WinDivert.dll`). Produced fatal `OSError: [WinError 6] The handle is invalid` on task cancellation and could not run on macOS or Linux. | **100% Pure Go (Zero CGO)**. Uses standard user-space socket options (`IP_TTL`, TCP_NODELAY, TLS record splitting). Runs natively on macOS, Linux, and Windows without root or kernel drivers. |
 | **4** | **Memory leaks & File Descriptor exhaustion** (*Issue #20*) | **High** | Python event loop did not cleanly terminate broken connections or half-closed TCP streams, causing socket leaks in `CLOSE_WAIT` and abrupt crashes under load. | **Goroutine pool with `sync.Pool` zero-allocation buffers**, context cancellation, strict read/write deadlines, and bi-directional TCP half-close (`CloseWrite()`) propagation. |
@@ -48,11 +63,11 @@ This Go rewrite (**`go-sni-spoof`**) completely modernizes the concept into an u
 
 The engine offers 4 evasion strategies configured via `-strategy`:
 
-### 1. `combo` (Default & Recommended)
+### 1. `combo` (Default; experimental)
 Combines **Low-TTL Decoy Injection** with **TLS Record Splitting**:
 1. Injects a realistic decoy TLS `ClientHello` (with whitelisted SNI like `speedtest.net`) configured with a low IP Time-to-Live (`TTL=5`).
 2. The decoy packet reaches the ISP's DPI middlebox (2–5 hops away). The DPI registers the connection as whitelisted traffic and disables deep inspection for that flow.
-3. The decoy packet expires before reaching the destination server, ensuring the target server never receives invalid data.
+3. The intended behavior is for the decoy packet to expire before reaching the destination server. Routing and middlebox behavior vary, so this is not guaranteed.
 4. The genuine TLS `ClientHello` is transmitted split across two TLS records (or TCP segments). The real server receives and reassembles it cleanly.
 
 ### 2. `fragment`
